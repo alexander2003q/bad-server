@@ -28,3 +28,12 @@ docker compose up -d --build
 Откройте каталог на http://localhost/. Вход доступен на http://localhost/login/, админка — на http://localhost/admin/. Учебные учётные записи описаны в [инструкции к данным](.dump/README.md).
 
 Если порт 80 занят, задайте другой, например `BAD_SERVER_HTTP_PORT=18018 docker compose up -d`, и откройте http://localhost:18018/.
+
+## Проверка качества и безопасности
+
+```bash
+cd backend && npm ci && npm run build && npm run lint && npm audit
+cd ../frontend && npm ci && npm run build && npm run lint && npm audit
+```
+
+В приложении настроены CSRF-токены, проверка ролей, защита запросов к MongoDB, ограничения размера запросов и файлов, проверка содержимого изображений, безопасная раздача статических файлов, CORS, security-заголовки и rate limiting. Пользовательский HTML санитизируется на сервере, а текстовые данные выводятся средствами React без прямой вставки в DOM.

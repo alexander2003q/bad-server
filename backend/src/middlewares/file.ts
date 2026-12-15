@@ -1,6 +1,7 @@
 import { Request, Express } from 'express'
 import multer, { FileFilterCallback } from 'multer'
 import { mkdirSync } from 'fs'
+import { randomUUID } from 'crypto'
 import { join } from 'path'
 
 type DestinationCallback = (error: Error | null, destination: string) => void
@@ -29,7 +30,13 @@ const storage = multer.diskStorage({
         file: Express.Multer.File,
         cb: FileNameCallback
     ) => {
-        cb(null, file.originalname)
+        const extensions: Record<string, string> = {
+            'image/png': '.png',
+            'image/jpg': '.jpg',
+            'image/jpeg': '.jpg',
+            'image/webp': '.webp',
+        }
+        cb(null, `${randomUUID()}${extensions[file.mimetype]}`)
     },
 })
 
@@ -37,8 +44,7 @@ const types = [
     'image/png',
     'image/jpg',
     'image/jpeg',
-    'image/gif',
-    'image/svg+xml',
+    'image/webp',
 ]
 
 const fileFilter = (
@@ -53,4 +59,13 @@ const fileFilter = (
     return cb(null, true)
 }
 
-export default multer({ storage, fileFilter })
+export default multer({
+    storage,
+    fileFilter,
+    limits: {
+        fileSize: 9 * 1024 * 1024,
+        files: 1,
+        fields: 5,
+        parts: 6,
+    },
+})

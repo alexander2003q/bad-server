@@ -7,25 +7,30 @@ import ConflictError from '../errors/conflict-error'
 import NotFoundError from '../errors/not-found-error'
 import Product from '../models/product'
 import movingFile from '../utils/movingFile'
+import { parsePositiveInteger } from '../middlewares/security'
+import { sanitizePlainText, sanitizeRichText } from '../utils/sanitize'
 
 // GET /product
 const getProducts = async (req: Request, res: Response, next: NextFunction) => {
     try {
         const { page = 1, limit = 5 } = req.query
+        const currentPage = parsePositiveInteger(page, 1, 1_000_000)
+        const pageSize = parsePositiveInteger(limit, 5, 10)
         const options = {
-            skip: (Number(page) - 1) * Number(limit),
-            limit: Number(limit),
+            skip: (currentPage - 1) * pageSize,
+            limit: pageSize,
         }
         const products = await Product.find({}, null, options)
         const totalProducts = await Product.countDocuments({})
-        const totalPages = Math.ceil(totalProducts / Number(limit))
+        const totalPages = Math.ceil(totalProducts / pageSize)
+        res.set('Cache-Control', 'public, max-age=60, stale-while-revalidate=300')
         return res.send({
             items: products,
             pagination: {
                 totalProducts,
                 totalPages,
-                currentPage: Number(page),
-                pageSize: Number(limit),
+                currentPage,
+                pageSize,
             },
         })
     } catch (err) {
@@ -44,7 +49,7 @@ const createProduct = async (
 
         // Переносим картинку из временной папки
         if (image) {
-            movingFile(
+            await movingFile(
                 image.fileName,
                 join(__dirname, `../public/${process.env.UPLOAD_PATH_TEMP}`),
                 join(__dirname, `../public/${process.env.UPLOAD_PATH}`)
@@ -52,11 +57,14 @@ const createProduct = async (
         }
 
         const product = await Product.create({
-            description,
-            image,
-            category,
+            description: sanitizeRichText(description),
+            image: {
+                fileName: image.fileName,
+                originalName: sanitizePlainText(image.originalName),
+            },
+            category: sanitizePlainText(category),
             price,
-            title,
+            title: sanitizePlainText(title),
         })
         return res.status(constants.HTTP_STATUS_CREATED).send(product)
     } catch (error) {
@@ -85,23 +93,45 @@ const updateProduct = async (
 
         // Переносим картинку из временной папки
         if (image) {
-            movingFile(
+            await movingFile(
                 image.fileName,
                 join(__dirname, `../public/${process.env.UPLOAD_PATH_TEMP}`),
                 join(__dirname, `../public/${process.env.UPLOAD_PATH}`)
             )
         }
 
+        const sanitizedBody = {
+            ...req.body,
+            ...(req.body.title && {
+                title: sanitizePlainText(req.body.title),
+            }),
+            ...(req.body.category && {
+                category: sanitizePlainText(req.body.category),
+            }),
+            ...(req.body.description !== undefined && {
+                description: sanitizeRichText(req.body.description),
+            }),
+            ...(req.body.image && {
+                image: {
+                    fileName: req.body.image.fileName,
+                    originalName: sanitizePlainText(
+                        req.body.image.originalName
+                    ),
+                },
+            }),
+        }
+
         const product = await Product.findByIdAndUpdate(
             productId,
             {
                 $set: {
-                    ...req.body,
-                    price: req.body.price ? req.body.price : null,
-                    image: req.body.image ? req.body.image : undefined,
+                    ...sanitizedBody,
+                    price:
+                        req.body.price !== undefined ? req.body.price : null,
+                    image: sanitizedBody.image,
                 },
             },
-            { runValidators: true, new: true }
+            { runValidators: true, returnDocument: 'after' }
         ).orFail(() => new NotFoundError('Нет товара по заданному id'))
         return res.send(product)
     } catch (error) {
