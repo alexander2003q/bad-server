@@ -1,27 +1,38 @@
 import { ordersActions, ordersSelector } from '@slices/orders'
 import { useActionCreators, useDispatch, useSelector } from '@store/hooks'
+import { StatusType } from '@types'
 import { useNavigate, useSearchParams } from 'react-router-dom'
 import { fetchOrdersWithFilters } from '../../services/slice/orders/thunk'
 import { AppRoute } from '../../utils/constants'
 import Filter from '../filter'
 import styles from './admin.module.scss'
 import { ordersFilterFields } from './helpers/ordersFilterFields'
+import { FilterValues } from '../filter/helpers/types'
 
 export default function AdminFilterOrders() {
     const navigate = useNavigate()
     const dispatch = useDispatch()
-    const [_, setSearchParams] = useSearchParams()
+    const [, setSearchParams] = useSearchParams()
 
     const { updateFilter, clearFilters } = useActionCreators(ordersActions)
     const filterOrderOption = useSelector(ordersSelector.selectFilterOption)
 
-    const handleFilter = (filters: Record<string, any>) => {
-        dispatch(updateFilter({ ...filters, status: filters.status.value }))
+    const handleFilter = (filters: FilterValues) => {
+        const statusValue =
+            typeof filters.status === 'object' ? filters.status.value : ''
+        const status = Object.values(StatusType).some(
+            (allowedStatus) => allowedStatus === statusValue
+        )
+            ? (statusValue as StatusType)
+            : ''
+        dispatch(updateFilter({ ...filters, status }))
         const queryParams: { [key: string]: string } = {}
         Object.entries(filters).forEach(([key, value]) => {
             if (value) {
                 queryParams[key] =
-                    typeof value === 'object' ? value.value : value.toString()
+                    typeof value === 'object'
+                        ? value.value.toString()
+                        : value.toString()
             }
         })
         setSearchParams(queryParams)

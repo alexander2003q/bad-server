@@ -1,4 +1,3 @@
-/* eslint-disable prefer-arrow-callback */
 import mongoose, { Document, Schema, Types } from 'mongoose'
 import validator from 'validator'
 import { PaymentType, phoneRegExp } from '../middlewares/validations'
@@ -72,25 +71,22 @@ const orderSchema: Schema = new Schema(
     { versionKey: false, timestamps: true }
 )
 
-orderSchema.pre('save', async function incrementOrderNumber(next) {
-    const order = this
-
-    if (order.isNew) {
+orderSchema.pre('save', async function incrementOrderNumber() {
+    if (this.isNew) {
         const counter = await Counter.findOneAndUpdate(
             {},
             { $inc: { sequenceValue: 1 } },
-            { new: true, upsert: true }
+            { returnDocument: 'after', upsert: true }
         )
 
-        order.orderNumber = counter.sequenceValue
+        this.orderNumber = counter.sequenceValue
     }
 
-    next()
 })
 
 orderSchema.post('save', async function updateUserStats(doc) {
     await User.findById(doc.customer).then(function updateUser(user) {
-        user?.orders.push(doc.id)
+        user?.orders.push(doc._id as Types.ObjectId)
         user?.calculateOrderStats()
     })
 })

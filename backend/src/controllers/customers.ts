@@ -1,11 +1,25 @@
 import { NextFunction, Request, Response } from 'express'
-import { FilterQuery } from 'mongoose'
+import { QueryFilter } from 'mongoose'
 import NotFoundError from '../errors/not-found-error'
 import Order from '../models/order'
 import User, { IUser } from '../models/user'
+import { parsePositiveInteger } from '../middlewares/security'
+import escapeRegExp from '../utils/escapeRegExp'
+import { sanitizePlainText } from '../utils/sanitize'
 
-// TODO: Добавить guard admin
-// eslint-disable-next-line max-len
+const CUSTOMER_SORT_FIELDS = new Set([
+    'createdAt',
+    'lastOrderDate',
+    'totalAmount',
+    'orderCount',
+    'name',
+])
+
+const numericFilter = (value: unknown) => {
+    const parsed = Number(value)
+    return Number.isFinite(parsed) ? parsed : undefined
+}
+
 // Get GET /customers?page=2&limit=5&sort=totalAmount&order=desc&registrationDateFrom=2023-01-01&registrationDateTo=2023-12-31&lastOrderDateFrom=2023-01-01&lastOrderDateTo=2023-12-31&totalAmountFrom=100&totalAmountTo=1000&orderCountFrom=1&orderCountTo=10
 export const getCustomers = async (
     req: Request,
@@ -29,70 +43,71 @@ export const getCustomers = async (
             search,
         } = req.query
 
-        const filters: FilterQuery<Partial<IUser>> = {}
+        const currentPage = parsePositiveInteger(page, 1, 1_000_000)
+        const pageSize = parsePositiveInteger(limit, 10, 10)
+
+        const filters: QueryFilter<Partial<IUser>> = {}
+        const registrationRange: { $gte?: Date; $lte?: Date } = {}
+        const lastOrderRange: { $gte?: Date; $lte?: Date } = {}
+        const totalRange: { $gte?: number; $lte?: number } = {}
+        const orderCountRange: { $gte?: number; $lte?: number } = {}
 
         if (registrationDateFrom) {
-            filters.createdAt = {
-                ...filters.createdAt,
-                $gte: new Date(registrationDateFrom as string),
-            }
+            registrationRange.$gte = new Date(registrationDateFrom as string)
         }
 
         if (registrationDateTo) {
             const endOfDay = new Date(registrationDateTo as string)
             endOfDay.setHours(23, 59, 59, 999)
-            filters.createdAt = {
-                ...filters.createdAt,
-                $lte: endOfDay,
-            }
+            registrationRange.$lte = endOfDay
         }
 
         if (lastOrderDateFrom) {
-            filters.lastOrderDate = {
-                ...filters.lastOrderDate,
-                $gte: new Date(lastOrderDateFrom as string),
-            }
+            lastOrderRange.$gte = new Date(lastOrderDateFrom as string)
         }
 
         if (lastOrderDateTo) {
             const endOfDay = new Date(lastOrderDateTo as string)
             endOfDay.setHours(23, 59, 59, 999)
-            filters.lastOrderDate = {
-                ...filters.lastOrderDate,
-                $lte: endOfDay,
-            }
+            lastOrderRange.$lte = endOfDay
         }
 
-        if (totalAmountFrom) {
-            filters.totalAmount = {
-                ...filters.totalAmount,
-                $gte: Number(totalAmountFrom),
-            }
+        const minimumTotal = numericFilter(totalAmountFrom)
+        if (minimumTotal !== undefined) {
+            totalRange.$gte = minimumTotal
         }
 
-        if (totalAmountTo) {
-            filters.totalAmount = {
-                ...filters.totalAmount,
-                $lte: Number(totalAmountTo),
-            }
+        const maximumTotal = numericFilter(totalAmountTo)
+        if (maximumTotal !== undefined) {
+            totalRange.$lte = maximumTotal
         }
 
-        if (orderCountFrom) {
-            filters.orderCount = {
-                ...filters.orderCount,
-                $gte: Number(orderCountFrom),
-            }
+        const minimumOrderCount = numericFilter(orderCountFrom)
+        if (minimumOrderCount !== undefined) {
+            orderCountRange.$gte = minimumOrderCount
         }
 
-        if (orderCountTo) {
-            filters.orderCount = {
-                ...filters.orderCount,
-                $lte: Number(orderCountTo),
-            }
+        const maximumOrderCount = numericFilter(orderCountTo)
+        if (maximumOrderCount !== undefined) {
+            orderCountRange.$lte = maximumOrderCount
+        }
+
+        if (Object.keys(registrationRange).length) {
+            filters.createdAt = registrationRange
+        }
+        if (Object.keys(lastOrderRange).length) {
+            filters.lastOrderDate = lastOrderRange
+        }
+        if (Object.keys(totalRange).length) {
+            filters.totalAmount = totalRange
+        }
+        if (Object.keys(orderCountRange).length) {
+            filters.orderCount = orderCountRange
         }
 
         if (search) {
-            const searchRegex = new RegExp(search as string, 'i')
+            const searchValue = String(search).slice(0, 100)
+            const searchRegex = new RegExp(escapeRegExp(searchValue), 'i')
             const orders = await Order.find(
                 {
                     $or: [{ deliveryAddress: searchRegex }],
@@ -110,14 +125,17 @@ export const getCustomers = async (
 
         const sort: { [key: string]: any } = {}
 
-        if (sortField && sortOrder) {
-            sort[sortField as string] = sortOrder === 'desc' ? -1 : 1
+        const safeSortField = CUSTOMER_SORT_FIELDS.has(String(sortField))
+            ? String(sortField)
+            : 'createdAt'
+        if (sortOrder) {
+            sort[safeSortField] = sortOrder === 'asc' ? 1 : -1
         }
 
         const options = {
             sort,
-            skip: (Number(page) - 1) * Number(limit),
-            limit: Number(limit),
+            skip: (currentPage - 1) * pageSize,
+            limit: pageSize,
         }
 
         const users = await User.find(filters, null, options).populate([
@@ -137,15 +155,15 @@ export const getCustomers = async (
         ])
 
         const totalUsers = await User.countDocuments(filters)
-        const totalPages = Math.ceil(totalUsers / Number(limit))
+        const totalPages = Math.ceil(totalUsers / pageSize)
 
         res.status(200).json({
             customers: users,
             pagination: {
                 totalUsers,
                 totalPages,
-                currentPage: Number(page),
-                pageSize: Number(limit),
+                currentPage,
+                pageSize,
             },
         })
     } catch (error) {
@@ -153,7 +171,6 @@ export const getCustomers = async (
     }
 }
 
-// TODO: Добавить guard admin
 // Get /customers/:id
 export const getCustomerById = async (
     req: Request,
@@ -171,7 +188,6 @@ export const getCustomerById = async (
     }
 }
 
-// TODO: Добавить guard admin
 // Patch /customers/:id
 export const updateCustomer = async (
     req: Request,
@@ -179,11 +195,18 @@ export const updateCustomer = async (
     next: NextFunction
 ) => {
     try {
+        const updates = {
+            ...(req.body.name !== undefined && {
+                name: sanitizePlainText(req.body.name),
+            }),
+            ...(req.body.email !== undefined && { email: req.body.email }),
+            ...(req.body.phone !== undefined && { phone: req.body.phone }),
+        }
         const updatedUser = await User.findByIdAndUpdate(
             req.params.id,
-            req.body,
+            { $set: updates },
             {
-                new: true,
+                returnDocument: 'after',
             }
         )
             .orFail(
@@ -199,7 +222,6 @@ export const updateCustomer = async (
     }
 }
 
-// TODO: Добавить guard admin
 // Delete /customers/:id
 export const deleteCustomer = async (
     req: Request,

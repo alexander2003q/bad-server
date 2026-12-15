@@ -30,6 +30,10 @@ export type ApiListResponse<Type> = {
     items: Type[]
 }
 
+type ApiError = {
+    statusCode?: number
+}
+
 class Api {
     private readonly baseUrl: string
     protected options: RequestInit
@@ -55,9 +59,31 @@ class Api {
 
     protected async request<T>(endpoint: string, options: RequestInit) {
         try {
+            const method = (options.method || 'GET').toUpperCase()
+            const unsafeMethod = ['POST', 'PUT', 'PATCH', 'DELETE'].includes(
+                method
+            )
+            let headers = options.headers
+
+            if (unsafeMethod && endpoint !== '/auth/csrf-token') {
+                const csrfResponse = await fetch(
+                    `${this.baseUrl}/auth/csrf-token`,
+                    { credentials: 'include' }
+                )
+                const { csrfToken } = await this.handleResponse<{
+                    csrfToken: string
+                }>(csrfResponse)
+                headers = {
+                    ...options.headers,
+                    'X-CSRF-Token': csrfToken,
+                }
+            }
+
             const res = await fetch(`${this.baseUrl}${endpoint}`, {
                 ...this.options,
                 ...options,
+                headers,
+                credentials: 'include',
             })
             return await this.handleResponse<T>(res)
         } catch (error) {
@@ -67,8 +93,7 @@ class Api {
 
     private refreshToken = () => {
         return this.request<UserResponseToken>('/auth/token', {
-            method: 'GET',
-            credentials: 'include',
+            method: 'POST',
         })
     }
 
@@ -79,6 +104,9 @@ class Api {
         try {
             return await this.request<T>(endpoint, options)
         } catch (error) {
+            if ((error as ApiError).statusCode !== 401) {
+                return Promise.reject(error)
+            }
             const refreshData = await this.refreshToken()
             if (!refreshData.success) {
                 return Promise.reject(refreshData)
@@ -293,13 +321,11 @@ export class WebLarekAPI extends Api implements IWebLarekAPI {
 
     logoutUser = () => {
         return this.request<ServerResponse<unknown>>('/auth/logout', {
-            method: 'GET',
-            credentials: 'include',
+            method: 'POST',
         })
     }
 
     createProduct = (data: Omit<IProduct, '_id'>) => {
-        console.log(data)
         return this.requestWithRefresh<IProduct>('/product', {
             method: 'POST',
             body: JSON.stringify(data),

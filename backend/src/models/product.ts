@@ -1,6 +1,6 @@
 import { unlink } from 'fs'
 import mongoose, { Document } from 'mongoose'
-import { join } from 'path'
+import { basename, join } from 'path'
 
 export interface IFile {
     fileName: string
@@ -48,14 +48,17 @@ const cardsSchema = new mongoose.Schema<IProduct>(
 
 cardsSchema.index({ title: 'text' })
 
+const getImagePath = (fileName: string) =>
+    join(__dirname, '../public/images', basename(fileName))
+
 // Можно лучше: удалять старое изображением перед обновлением сущности
 cardsSchema.pre('findOneAndUpdate', async function deleteOldImage() {
-    // @ts-ignore
-    const updateImage = this.getUpdate().$set?.image
+    const update = this.getUpdate() as { $set?: { image?: IFile } } | null
+    const updateImage = update?.$set?.image
     const docToUpdate = await this.model.findOne(this.getQuery())
     if (updateImage && docToUpdate) {
         unlink(
-            join(__dirname, `../public/${docToUpdate.image.fileName}`),
+            getImagePath(docToUpdate.image.fileName),
             (err) => console.log(err)
         )
     }
@@ -63,9 +66,7 @@ cardsSchema.pre('findOneAndUpdate', async function deleteOldImage() {
 
 // Можно лучше: удалять файл с изображением после удаление сущности
 cardsSchema.post('findOneAndDelete', async (doc: IProduct) => {
-    unlink(join(__dirname, `../public/${doc.image.fileName}`), (err) =>
-        console.log(err)
-    )
+    unlink(getImagePath(doc.image.fileName), (err) => console.log(err))
 })
 
 export default mongoose.model<IProduct>('product', cardsSchema)

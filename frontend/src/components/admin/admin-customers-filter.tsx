@@ -9,24 +9,25 @@ import { AppRoute } from '../../utils/constants'
 import Filter from '../filter'
 import styles from './admin.module.scss'
 import { customersFilterFields } from './helpers/customersFilterFields'
+import { FilterValues } from '../filter/helpers/types'
 
 export default function AdminFilterCustomers() {
     const navigate = useNavigate()
     const dispatch = useDispatch()
-    const [_, setSearchParams] = useSearchParams()
+    const [, setSearchParams] = useSearchParams()
     const { updateFilter, clearFilters } = useActionCreators(customersActions)
     const filterCustomersOption = useSelector(
         customersSelector.selectFilterOption
     )
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-
-    const handleFilter = (filters: Record<string, any>) => {
-        dispatch(updateFilter({ ...filters }))
+    const handleFilter = (filters: FilterValues) => {
+        dispatch(updateFilter(filters))
         const queryParams: { [key: string]: string } = {}
         Object.entries(filters).forEach(([key, value]) => {
             if (value) {
                 queryParams[key] =
-                    typeof value === 'object' ? value.value : value.toString()
+                    typeof value === 'object'
+                        ? value.value.toString()
+                        : value.toString()
             }
         })
         setSearchParams(queryParams)
